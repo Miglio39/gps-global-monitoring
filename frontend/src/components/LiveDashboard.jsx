@@ -32,6 +32,9 @@ const VEHICLE_SPRITES = {
   bicicleta: { label: 'Bicicleta', url: 'https://img.icons8.com/fluency/96/bicycle.png' }
 };
 
+// Clave de versión del tutorial (cámbiala a v2 cuando lances futuras actualizaciones)
+const TUTORIAL_STORAGE_KEY = 'globalgps_tutorial_live_speed_v1';
+
 export default function LiveDashboard({ devices, positions }) {
   const [map, setMap] = useState(null); 
   const [hasInitialCentered, setHasCentered] = useState(false);
@@ -58,7 +61,16 @@ export default function LiveDashboard({ devices, positions }) {
   const [notifications, setNotifications] = useState([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [speedLimit, setSpeedLimit] = useState(80); 
-  const [notificationFilter, setNotificationFilter] = useState('ALL'); // 🔥 NUEVO: Filtro visual de alertas
+  const [notificationFilter, setNotificationFilter] = useState('ALL');
+
+  // === ⚡ MODO VELOCIDAD EN VIVO (RADAR AUTOMÁTICO) ===
+  const [liveSpeedMode, setLiveSpeedMode] = useState(false);
+  const markerRefs = useRef({});
+  const lastAutoSelectedIdRef = useRef(null);
+
+  // === 🎓 TUTORIAL CORTO DE LA NUEVA ACTUALIZACIÓN ===
+  const [showTutorial, setShowTutorial] = useState(() => !localStorage.getItem(TUTORIAL_STORAGE_KEY));
+  const [tutorialStep, setTutorialStep] = useState(0);
   
   // === 🛣️ ESTADOS PARA KILOMETRAJE RECORRIDO EN EL DÍA ===
   const [dailyDistances, setDailyDistances] = useState({});
@@ -102,6 +114,101 @@ export default function LiveDashboard({ devices, positions }) {
     if (device.expirationTime && new Date(device.expirationTime) < new Date()) return true; 
     return false;
   };
+
+  // === ⚡ CALCULAR VEHÍCULOS EN EXCESO DE VELOCIDAD EN TIEMPO REAL ===
+  const isDeviceOverspeed = (device, pos) => {
+    if (!pos || checkIsSuspended(device) || device.status !== 'online') return false;
+    if (speedLimit <= 0) return false;
+    return (pos.speed * 1.852) > speedLimit;
+  };
+
+  const speedingDevices = devices
+    .filter(device => isDeviceOverspeed(device, getDevicePosition(device.id)))
+    .sort((a, b) => {
+      const speedA = getDevicePosition(a.id)?.speed || 0;
+      const speedB = getDevicePosition(b.id)?.speed || 0;
+      return speedB - speedA;
+    });
+
+  // === 🎓 CONTROLES DEL TUTORIAL INTERACTIVO ===
+  const handleCloseTutorial = () => {
+    localStorage.setItem(TUTORIAL_STORAGE_KEY, 'true');
+    setShowTutorial(false);
+    setTutorialStep(0);
+  };
+
+  const handleOpenTutorial = (e) => {
+    if (e) e.stopPropagation();
+    setShowLayerMenu(false);
+    setShowNotifications(false);
+    setTutorialStep(0);
+    setShowTutorial(true);
+  };
+
+  const handleTryLiveSpeedFromTutorial = () => {
+    localStorage.setItem(TUTORIAL_STORAGE_KEY, 'true');
+    setShowTutorial(false);
+    setTutorialStep(0);
+    setShowLayerMenu(false);
+    setShowNotifications(false);
+    setLiveSpeedMode(true);
+    setFilter('overspeed');
+    lastAutoSelectedIdRef.current = null;
+  };
+
+  const TUTORIAL_STEPS = [
+    {
+      badge: 'NUEVA ACTUALIZACIÓN',
+      title: 'Radar de Velocidad en Vivo',
+      description: 'Ubica al instante qué vehículos superan el límite de velocidad sin buscarlos manualmente en el mapa.',
+      highlight: 'Presiona el botón ⚡ en la barra izquierda (o la tarjeta "Exceso Vel" abajo). La burbuja roja te muestra cuántas unidades superan el límite ahora mismo.',
+      preview: (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '16px', backgroundColor: 'rgba(0,0,0,0.35)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <div style={{ position: 'relative', width: '44px', height: '44px', borderRadius: '8px', backgroundColor: '#DC2626', border: '2px solid #FCA5A5', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 18px rgba(239, 68, 68, 0.7)' }}>
+            <span style={{ fontSize: '20px' }}>⚡</span>
+            <span style={{ position: 'absolute', top: '-7px', right: '-7px', width: '20px', height: '20px', borderRadius: '50%', backgroundColor: '#EF4444', color: 'white', fontSize: '11px', fontWeight: '800', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1.5px solid white' }}>2</span>
+          </div>
+          <div style={{ textAlign: 'left' }}>
+            <div style={{ color: '#F9FAFB', fontSize: '12px', fontWeight: '700' }}>Botón Velocidad en Vivo</div>
+            <div style={{ color: '#FCA5A5', fontSize: '11px', marginTop: '2px' }}>2 vehículos excediendo el límite</div>
+          </div>
+        </div>
+      )
+    },
+    {
+      badge: 'PASO 2 DE 3',
+      title: 'Controla el Límite en Tiempo Real',
+      description: 'Al activar el radar, se despliega una barra superior donde puedes cambiar la velocidad máxima al instante.',
+      highlight: 'Escribe el límite en km/h (ej. 80 km/h) y haz clic en cualquier placa detectada para saltar entre los vehículos infractores.',
+      preview: (
+        <div style={{ padding: '12px', backgroundColor: 'rgba(17, 24, 39, 0.95)', borderRadius: '10px', border: '1.5px solid #EF4444', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '11px', color: '#F9FAFB', fontWeight: '800' }}>🚨 2 unidades en exceso</span>
+            <span style={{ fontSize: '11px', color: '#FCA5A5', backgroundColor: '#1F2937', border: '1px solid #EF4444', padding: '2px 8px', borderRadius: '6px', fontWeight: 'bold' }}>Límite: {speedLimit} km/h</span>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '10px', backgroundColor: '#DC2626', color: 'white', padding: '4px 9px', borderRadius: '999px', fontWeight: '700' }}>🚨 ABC-123 · 96 km/h</span>
+            <span style={{ fontSize: '10px', backgroundColor: 'rgba(239,68,68,0.2)', border: '1px solid rgba(239,68,68,0.5)', color: '#FECACA', padding: '4px 9px', borderRadius: '999px', fontWeight: '700' }}>🚨 XYZ-890 · 88 km/h</span>
+          </div>
+        </div>
+      )
+    },
+    {
+      badge: 'PASO 3 DE 3',
+      title: 'Selección y Seguimiento Automático',
+      description: 'No tienes que mover el mapa: el sistema detecta y sigue automáticamente a la unidad que va más rápido.',
+      highlight: 'El marcador se ilumina en rojo, abre su tarjeta con velocidad, conductor y kilometraje del día, y si baja la velocidad salta solo a la siguiente unidad en infracción.',
+      preview: (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', padding: '14px', backgroundColor: 'rgba(0,0,0,0.35)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}>
+          <img src={VEHICLE_SPRITES.automovil.url} alt="Vehículo" style={{ width: '34px', height: '34px', filter: 'drop-shadow(0px 4px 8px rgba(239,68,68,0.85))' }} />
+          <div style={{ backgroundColor: 'rgba(220, 38, 38, 0.95)', color: 'white', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: '800', border: '1px solid #FCA5A5', boxShadow: '0 0 14px rgba(239, 68, 68, 0.85)' }}>
+            🚨 ABC-123 · 96 km/h
+          </div>
+          <span style={{ fontSize: '10px', color: '#9CA3AF', marginTop: '2px' }}>Cámara y ficha en seguimiento automático</span>
+        </div>
+      )
+    }
+  ];
 
   // === 🛣️ FUNCIÓN PARA OBTENER EL KILOMETRAJE DEL DÍA ===
   const fetchDailyDistance = async (deviceId) => {
@@ -181,6 +288,46 @@ export default function LiveDashboard({ devices, positions }) {
     }
   }, [positions, hasInitialCentered, map]);
 
+  // === ⚡ MOTOR DE AUTO-SELECCIÓN Y SEGUIMIENTO EN VELOCIDAD EN VIVO ===
+  useEffect(() => {
+    if (!liveSpeedMode) {
+      lastAutoSelectedIdRef.current = null;
+      return;
+    }
+
+    if (speedingDevices.length === 0) {
+      lastAutoSelectedIdRef.current = null;
+      return;
+    }
+
+    const currentStillSpeeding = speedingDevices.find(d => d.id === selectedDevice?.id);
+    const targetDevice = currentStillSpeeding || speedingDevices[0];
+    const targetPos = getDevicePosition(targetDevice.id);
+
+    if (targetDevice && targetPos) {
+      const isNewSelection = lastAutoSelectedIdRef.current !== targetDevice.id;
+
+      if (isNewSelection) {
+        lastAutoSelectedIdRef.current = targetDevice.id;
+        setSelectedDevice(targetDevice);
+        fetchDailyDistance(targetDevice.id);
+
+        if (map) {
+          map.flyTo([targetPos.latitude, targetPos.longitude], 16, { animate: true, duration: 1.2 });
+        }
+
+        setTimeout(() => {
+          const marker = markerRefs.current[targetDevice.id];
+          if (marker && typeof marker.openPopup === 'function') {
+            marker.openPopup();
+          }
+        }, 450);
+      } else if (map) {
+        map.panTo([targetPos.latitude, targetPos.longitude], { animate: true });
+      }
+    }
+  }, [liveSpeedMode, positions, devices, speedLimit, map, selectedDevice]);
+
   // === 🚀 MOTOR DE NOTIFICACIONES ===
   useEffect(() => {
     const newNotifs = [];
@@ -210,7 +357,7 @@ export default function LiveDashboard({ devices, positions }) {
           newNotifs.push({ id: Date.now() + Math.random(), deviceId: device.id, deviceName: device.name, type: 'IGNITION_OFF', time: now, read: false });
         }
 
-        if (speedKmh > speedLimit && prevSpeedKmh <= speedLimit) {
+        if (speedLimit > 0 && speedKmh > speedLimit && prevSpeedKmh <= speedLimit) {
           newNotifs.push({ id: Date.now() + Math.random(), deviceId: device.id, deviceName: device.name, type: 'OVERSPEED', speed: speedKmh, time: now, read: false });
         }
 
@@ -254,6 +401,34 @@ export default function LiveDashboard({ devices, positions }) {
   const offlineCount = devices.filter(d => d.status !== 'online' && d.lastUpdate && !checkIsSuspended(d)).length; 
   const movingCount = Object.values(positions).filter(p => p && p.speed > 0).length;
   const stoppedCount = Object.values(positions).filter(p => p && p.speed === 0).length;
+  const overspeedCount = speedingDevices.length;
+
+  const toggleLiveSpeedMode = (e) => {
+    if (e) e.stopPropagation();
+    const nextState = !liveSpeedMode;
+    setLiveSpeedMode(nextState);
+    setShowLayerMenu(false);
+    setShowNotifications(false);
+
+    if (nextState) {
+      setFilter('overspeed');
+      lastAutoSelectedIdRef.current = null;
+    } else {
+      setFilter('all');
+      lastAutoSelectedIdRef.current = null;
+    }
+  };
+
+  const handleFilterChange = (newFilter) => {
+    setFilter(newFilter);
+    if (newFilter === 'overspeed') {
+      setLiveSpeedMode(true);
+      lastAutoSelectedIdRef.current = null;
+    } else {
+      setLiveSpeedMode(false);
+      lastAutoSelectedIdRef.current = null;
+    }
+  };
 
   const handleEngineControl = async (deviceId, deviceName, stopEngine) => {
     const actionText = stopEngine ? 'APAGAR EL MOTOR' : 'HABILITAR EL ENCENDIDO';
@@ -307,23 +482,30 @@ export default function LiveDashboard({ devices, positions }) {
   };
 
   const createCustomMarker = (device, speed, status, isSuspended) => {
+    const speedKmh = speed * 1.852;
     const isMoving = speed > 0;
-    const isUnknown = !device.lastUpdate; 
+    const isUnknown = !device.lastUpdate;
+    const isOverspeed = !isSuspended && status === 'online' && speedLimit > 0 && speedKmh > speedLimit;
     
     let statusColor = '#8B5CF6'; 
     if (isSuspended) statusColor = '#374151'; 
     else if (isUnknown) statusColor = '#9CA3AF'; 
     else if (status !== 'online') statusColor = '#EF4444'; 
+    else if (isOverspeed) statusColor = '#EF4444';
     else if (isMoving) statusColor = '#10B981'; 
 
     const categoryKey = localCategories[device.id] || device.category || 'automovil';
     const spriteUrl = VEHICLE_SPRITES[categoryKey] ? VEHICLE_SPRITES[categoryKey].url : VEHICLE_SPRITES.automovil.url;
+
+    const labelBg = isOverspeed ? 'rgba(220, 38, 38, 0.95)' : 'rgba(15, 23, 42, 0.9)';
+    const labelBorder = isOverspeed ? '1px solid #FCA5A5' : '1px solid rgba(255,255,255,0.1)';
+    const labelShadow = isOverspeed ? '0 0 14px rgba(239, 68, 68, 0.95)' : '0 4px 6px rgba(0,0,0,0.4)';
     
     const html = `
       <div style="display: flex; flex-direction: column; align-items: center; transform: translateY(-50%); opacity: ${isSuspended ? '0.6' : '1'};">
-        <img src="${spriteUrl}" onerror="this.onerror=null;this.src='https://img.icons8.com/fluency/96/car.png';" style="width: 25px; height: 25px; object-fit: contain; filter: drop-shadow(0px 6px 4px rgba(0,0,0,0.5)) ${isSuspended ? 'grayscale(100%)' : ''};" alt="sprite" />
-        <div style="background: rgba(15, 23, 42, 0.9); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-family: 'Inter', Arial, sans-serif; font-weight: 700; color: #F3F4F6; white-space: nowrap; border: 1px solid rgba(255,255,255,0.1); border-bottom: 3px solid ${statusColor}; box-shadow: 0 4px 6px rgba(0,0,0,0.4); margin-top: -4px;">
-          ${isSuspended ? '🚫 ' : ''}${device.name}
+        <img src="${spriteUrl}" onerror="this.onerror=null;this.src='https://img.icons8.com/fluency/96/car.png';" style="width: ${isOverspeed ? '30px' : '25px'}; height: ${isOverspeed ? '30px' : '25px'}; object-fit: contain; filter: drop-shadow(0px 6px 4px ${isOverspeed ? 'rgba(239,68,68,0.8)' : 'rgba(0,0,0,0.5)'}) ${isSuspended ? 'grayscale(100%)' : ''};" alt="sprite" />
+        <div style="background: ${labelBg}; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-family: 'Inter', Arial, sans-serif; font-weight: 700; color: #FFFFFF; white-space: nowrap; border: ${labelBorder}; border-bottom: 3px solid ${statusColor}; box-shadow: ${labelShadow}; margin-top: -4px;">
+          ${isSuspended ? '🚫 ' : (isOverspeed ? '🚨 ' : '')}${device.name}${isOverspeed ? ` · ${speedKmh.toFixed(0)} km/h` : ''}
         </div>
       </div>
     `;
@@ -334,7 +516,7 @@ export default function LiveDashboard({ devices, positions }) {
   const createClusterCustomIcon = function (cluster) {
     const count = cluster.getChildCount();
     return L.divIcon({
-      html: `<div style="background-color: #2563EB; color: white; border-radius: 50%; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; font-family: 'Inter', Arial, sans-serif; font-weight: 700; font-size: 14px; border: 2px solid rgba(255, 255, 255, 0.95); box-shadow: 0 2px 6px rgba(0,0,0,0.3);">${count}</div>`,
+      html: `<div style="background-color: ${liveSpeedMode ? '#EF4444' : '#2563EB'}; color: white; border-radius: 50%; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; font-family: 'Inter', Arial, sans-serif; font-weight: 700; font-size: 14px; border: 2px solid rgba(255, 255, 255, 0.95); box-shadow: 0 2px 6px rgba(0,0,0,0.3);">${count}</div>`,
       className: 'custom-marker-cluster-refined', iconSize: [36, 36], iconAnchor: [18, 18] 
     });
   };
@@ -347,23 +529,34 @@ export default function LiveDashboard({ devices, positions }) {
     const isOnline = device.status === 'online';
     const isOffline = device.status !== 'online' && !isUnknown; 
     const isSuspended = checkIsSuspended(device);
+    const isOverspeed = isDeviceOverspeed(device, pos);
 
     let matchesStatus = true;
     if (filter === 'moving') matchesStatus = isMoving && isOnline && !isSuspended;
     if (filter === 'stopped') matchesStatus = isStopped && isOnline && !isSuspended;
     if (filter === 'online') matchesStatus = isOnline && !isSuspended;
     if (filter === 'offline') matchesStatus = isOffline && !isSuspended;
-    if (filter === 'unknown') matchesStatus = isUnknown && !isSuspended; 
+    if (filter === 'unknown') matchesStatus = isUnknown && !isSuspended;
+    if (filter === 'overspeed') matchesStatus = isOverspeed;
 
     return matchesStatus && device.name.toLowerCase().includes(searchTerm.toLowerCase()); 
   });
 
   const handleDeviceClick = (device, pos) => {
     setSelectedDevice(device);
+    lastAutoSelectedIdRef.current = device.id;
     if (!checkIsSuspended(device)) {
       fetchDailyDistance(device.id);
     }
-    if (pos && map) map.flyTo([pos.latitude, pos.longitude], 16, { animate: true, duration: 1.5 });
+    if (pos && map) {
+      map.flyTo([pos.latitude, pos.longitude], 16, { animate: true, duration: 1.5 });
+      setTimeout(() => {
+        const marker = markerRefs.current[device.id];
+        if (marker && typeof marker.openPopup === 'function') {
+          marker.openPopup();
+        }
+      }, 450);
+    }
     if (isMobile) setIsListOpen(false);
   };
 
@@ -374,14 +567,33 @@ export default function LiveDashboard({ devices, positions }) {
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  // 🔥 LÓGICA DE FILTRADO PARA LA CAMPANITA
   const visibleNotifications = notifications.filter(n => 
     notificationFilter === 'ALL' || n.type === notificationFilter
   );
 
+  const filterLabels = {
+    all: 'Todos',
+    moving: 'En Ruta',
+    stopped: 'Detenidos',
+    online: 'Online',
+    offline: 'Apagados',
+    unknown: 'Nunca',
+    overspeed: `🚨 Exceso (> ${speedLimit} km/h)`
+  };
+
+  const currentStepData = TUTORIAL_STEPS[tutorialStep];
+  const isLastTutorialStep = tutorialStep === TUTORIAL_STEPS.length - 1;
+
   return (
     <main style={{ position: 'relative', flex: 1, overflow: 'hidden' }} onClick={() => { setShowNotifications(false); setShowLayerMenu(false); }}>
       
+      <style>{`
+        @keyframes tutorialPopIn {
+          from { opacity: 0; transform: translateY(10px) scale(0.97); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+      `}</style>
+
       <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 0 }}>
         
         {/* === BLOQUE DE CONTROLES IZQUIERDOS === */}
@@ -526,7 +738,169 @@ export default function LiveDashboard({ devices, positions }) {
               </div>
             )}
           </div>
+
+          {/* 3. ⚡ BOTÓN DE VELOCIDAD EN VIVO (RADAR AUTOMÁTICO) */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={toggleLiveSpeedMode}
+              title={liveSpeedMode ? 'Desactivar Radar de Velocidad en Vivo' : `Activar Velocidad en Vivo (> ${speedLimit} km/h)`}
+              style={{
+                backgroundColor: liveSpeedMode ? '#DC2626' : 'rgba(15, 23, 42, 0.95)',
+                border: liveSpeedMode ? '2px solid #FCA5A5' : '2px solid rgba(0,0,0,0.2)',
+                borderRadius: '4px',
+                width: '34px',
+                height: '34px',
+                cursor: 'pointer',
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                boxShadow: liveSpeedMode ? '0 0 12px rgba(239, 68, 68, 0.85)' : '0 1px 5px rgba(0,0,0,0.65)',
+                position: 'relative',
+                transition: 'all 0.2s'
+              }}
+            >
+              <span style={{ fontSize: '16px' }}>⚡</span>
+              {overspeedCount > 0 && (
+                <span style={{
+                  position: 'absolute', top: '-6px', right: '-6px', backgroundColor: '#EF4444',
+                  color: 'white', fontSize: '10px', fontWeight: 'bold', width: '18px', height: '18px',
+                  borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center',
+                  border: '1px solid white', boxShadow: '0 2px 4px rgba(0,0,0,0.4)', animation: 'pulse 1.2s infinite'
+                }}>
+                  {overspeedCount > 9 ? '9+' : overspeedCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* 4. 🎓 BOTÓN DE TUTORIAL / GUÍA RÁPIDA */}
+          <div style={{ position: 'relative' }}>
+            <button
+              onClick={handleOpenTutorial}
+              title="Ver guía rápida: Radar de Velocidad en Vivo"
+              style={{
+                backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                border: '2px solid rgba(59, 130, 246, 0.45)',
+                borderRadius: '4px',
+                width: '34px',
+                height: '34px',
+                cursor: 'pointer',
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                boxShadow: '0 1px 5px rgba(0,0,0,0.65)',
+                color: '#60A5FA',
+                fontWeight: '900',
+                fontSize: '15px',
+                transition: 'all 0.2s'
+              }}
+            >
+              ?
+            </button>
+          </div>
         </div>
+
+        {/* === ⚡ BARRA FLOTANTE HUD: RADAR DE VELOCIDAD EN VIVO === */}
+        {liveSpeedMode && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              ...(isMobile
+                ? { bottom: '15px', left: '10px', right: '10px' }
+                : { top: '15px', left: '60px', maxWidth: isListOpen ? 'calc(100vw - 470px)' : '560px' }),
+              zIndex: 9998,
+              backgroundColor: 'rgba(17, 24, 39, 0.94)',
+              backdropFilter: 'blur(12px)',
+              border: overspeedCount > 0 ? '1.5px solid #EF4444' : '1px solid #374151',
+              borderRadius: '12px',
+              padding: '10px 14px',
+              boxShadow: overspeedCount > 0 ? '0 8px 25px rgba(239, 68, 68, 0.35)' : '0 8px 20px rgba(0,0,0,0.6)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px'
+            }}
+          >
+            {/* FILA SUPERIOR: ESTADO + LÍMITE EDITABLE + CERRAR */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{
+                  width: '10px', height: '10px', borderRadius: '50%',
+                  backgroundColor: overspeedCount > 0 ? '#EF4444' : '#10B981',
+                  boxShadow: overspeedCount > 0 ? '0 0 8px #EF4444' : '0 0 8px #10B981',
+                  animation: 'pulse 1.2s infinite',
+                  flexShrink: 0
+                }}></span>
+                <span style={{ color: '#F9FAFB', fontSize: '12px', fontWeight: '800' }}>
+                  {overspeedCount > 0
+                    ? `🚨 ${overspeedCount} ${overspeedCount === 1 ? 'unidad' : 'unidades'} en exceso`
+                    : '📡 Radar Velocidad en Vivo'}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: '600' }}>Límite:</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={speedLimit}
+                  onChange={(e) => setSpeedLimit(Number(e.target.value) || 0)}
+                  style={{
+                    width: '54px', backgroundColor: '#1F2937', border: '1px solid #EF4444',
+                    color: '#FCA5A5', borderRadius: '6px', padding: '3px 6px', textAlign: 'center',
+                    fontWeight: 'bold', fontSize: '12px', outline: 'none'
+                  }}
+                />
+                <span style={{ fontSize: '11px', color: '#9CA3AF', fontWeight: '600' }}>km/h</span>
+
+                <button
+                  onClick={toggleLiveSpeedMode}
+                  style={{
+                    marginLeft: '4px', backgroundColor: 'rgba(239, 68, 68, 0.18)', color: '#FCA5A5',
+                    border: '1px solid rgba(239, 68, 68, 0.45)', borderRadius: '6px',
+                    padding: '4px 8px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer'
+                  }}
+                >
+                  ✕ Salir
+                </button>
+              </div>
+            </div>
+
+            {/* FILA INFERIOR: LISTA RÁPIDA DE VEHÍCULOS EN EXCESO O MENSAJE DE ESCANEO */}
+            {overspeedCount === 0 ? (
+              <div style={{ fontSize: '11px', color: '#9CA3AF', fontStyle: 'italic' }}>
+                Escaneando flota en tiempo real... Al superar {speedLimit} km/h se seleccionará automáticamente.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '2px' }}>
+                {speedingDevices.map(dev => {
+                  const pos = getDevicePosition(dev.id);
+                  const kmh = pos ? (pos.speed * 1.852).toFixed(0) : 0;
+                  const isFocused = selectedDevice?.id === dev.id;
+
+                  return (
+                    <button
+                      key={dev.id}
+                      onClick={() => handleDeviceClick(dev, pos)}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0,
+                        padding: '5px 10px', borderRadius: '999px', cursor: 'pointer',
+                        backgroundColor: isFocused ? '#DC2626' : 'rgba(239, 68, 68, 0.15)',
+                        border: isFocused ? '1px solid #FECACA' : '1px solid rgba(239, 68, 68, 0.4)',
+                        color: 'white', fontSize: '11px', fontWeight: '700', transition: 'all 0.2s'
+                      }}
+                    >
+                      <span>🚨 {dev.name}</span>
+                      <span style={{ backgroundColor: 'rgba(0,0,0,0.35)', padding: '1px 6px', borderRadius: '999px', color: '#FDE047' }}>
+                        {kmh} km/h
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         <MapContainer center={[4.142, -73.626]} zoom={13} style={{ height: '100%', width: '100%' }} ref={setMap}>
           <TileLayer url={MAP_TILES[mapStyle].url} attribution={MAP_TILES[mapStyle].attribution} />          
@@ -537,6 +911,7 @@ export default function LiveDashboard({ devices, positions }) {
               if (!pos) return null; 
               
               const isSuspended = checkIsSuspended(device);
+              const isOverspeed = isDeviceOverspeed(device, pos);
 
               const batteryInfo = getBatteryInfo(device, pos);
               const isMoving = pos.speed > 0;
@@ -556,14 +931,17 @@ export default function LiveDashboard({ devices, positions }) {
 
               return (
                 <Marker 
-                  key={device.id} 
+                  key={device.id}
+                  ref={(el) => {
+                    if (el) markerRefs.current[device.id] = el;
+                  }}
                   position={[pos.latitude, pos.longitude]} 
                   icon={createCustomMarker(device, pos.speed, device.status, isSuspended)}
                   eventHandlers={{ click: () => handleDeviceClick(device, pos) }}
                 >
                   <Popup>
-                    <b style={{color: isSuspended ? '#EF4444' : 'black', fontSize:'13px', textDecoration: isSuspended ? 'line-through' : 'none'}}>
-                      {device.name}
+                    <b style={{color: isSuspended || isOverspeed ? '#EF4444' : 'black', fontSize:'13px', textDecoration: isSuspended ? 'line-through' : 'none'}}>
+                      {isOverspeed ? '🚨 ' : ''}{device.name}
                     </b><br/>
 
                     {assignedDriver && !isSuspended && (
@@ -571,7 +949,9 @@ export default function LiveDashboard({ devices, positions }) {
                     )}
                     {assignedDriver && !isSuspended && <br/>}
 
-                    <span style={{color:'#666', fontSize:'12px'}}>Velocidad: {(pos.speed * 1.852).toFixed(1)} km/h</span><br/>
+                    <span style={{color: isOverspeed ? '#DC2626' : '#666', fontSize:'12px', fontWeight: isOverspeed ? 'bold' : 'normal'}}>
+                      Velocidad: {(pos.speed * 1.852).toFixed(1)} km/h {isOverspeed ? `(Límite ${speedLimit})` : ''}
+                    </span><br/>
                     <span style={{color: isSuspended ? '#EF4444' : '#666', fontSize:'11px', fontWeight: isSuspended ? 'bold' : 'normal'}}>Estado: {estadoStr}</span><br/>
                     <span style={{color:'#666', fontSize:'11px'}}>Últ. conexión: {ultimaConexion}</span><br/>
                     {hasIgnition && !isSuspended && (<span style={{color: finalIgnition ? '#10B981' : '#6B7280', fontSize:'11px'}}>🔑 Motor: {finalIgnition ? 'Encendido' : 'Apagado'}</span>)}<br/>
@@ -606,23 +986,27 @@ export default function LiveDashboard({ devices, positions }) {
       {/* 🛠️ KPIs */}
       {!isMobile && (
         <div style={{ position: 'absolute', bottom: 30, left: 15, zIndex: 1000, display: 'flex', flexWrap: 'wrap', gap: '8px', pointerEvents: 'none', maxWidth: 'calc(100vw - 30px)' }}>
-          <div onClick={() => setFilter('all')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'all' ? '1.5px solid #3B82F6' : '1px solid rgba(255,255,255,0.1)'}}>
+          <div onClick={() => handleFilterChange('all')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'all' ? '1.5px solid #3B82F6' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>Total</span><span style={styles.kpiValue}>{totalCount}</span>
           </div>
-          <div onClick={() => setFilter('moving')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'moving' ? '1.5px solid #10B981' : '1px solid rgba(255,255,255,0.1)'}}>
+          <div onClick={() => handleFilterChange('moving')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'moving' ? '1.5px solid #10B981' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>En Ruta</span><span style={{...styles.kpiValue, color: '#10B981'}}>{movingCount}</span>
           </div>
-          <div onClick={() => setFilter('stopped')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'stopped' ? '1.5px solid #8B5CF6' : '1px solid rgba(255,255,255,0.1)'}}>
+          <div onClick={() => handleFilterChange('stopped')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'stopped' ? '1.5px solid #8B5CF6' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>Detenidos</span><span style={{...styles.kpiValue, color: '#8B5CF6'}}>{stoppedCount}</span>
           </div>
-          <div onClick={() => setFilter('online')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'online' ? '1.5px solid #10B981' : '1px solid rgba(255,255,255,0.1)'}}>
+          <div onClick={() => handleFilterChange('online')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'online' ? '1.5px solid #10B981' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>Online</span><span style={{...styles.kpiValue, color: '#10B981'}}>{onlineCount}</span>
           </div>
-          <div onClick={() => setFilter('offline')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'offline' ? '1.5px solid #EF4444' : '1px solid rgba(255,255,255,0.1)'}}>
+          <div onClick={() => handleFilterChange('offline')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'offline' ? '1.5px solid #EF4444' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>Apagados</span><span style={{...styles.kpiValue, color: '#EF4444'}}>{offlineCount}</span>
           </div>
-          <div onClick={() => setFilter('unknown')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'unknown' ? '1.5px solid #9CA3AF' : '1px solid rgba(255,255,255,0.1)'}}>
+          <div onClick={() => handleFilterChange('unknown')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'unknown' ? '1.5px solid #9CA3AF' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>Nunca</span><span style={{...styles.kpiValue, color: '#9CA3AF'}}>{unknownCount}</span>
+          </div>
+          <div onClick={toggleLiveSpeedMode} style={{...styles.kpiCard, pointerEvents: 'auto', backgroundColor: liveSpeedMode ? 'rgba(220, 38, 38, 0.9)' : 'rgba(17, 24, 39, 0.85)', border: liveSpeedMode || overspeedCount > 0 ? '1.5px solid #EF4444' : '1px solid rgba(255,255,255,0.1)'}}>
+            <span style={{...styles.kpiLabel, color: liveSpeedMode ? '#FEE2E2' : '#FCA5A5'}}>⚡ Exceso Vel</span>
+            <span style={{...styles.kpiValue, color: liveSpeedMode ? '#FFFFFF' : '#EF4444'}}>{overspeedCount}</span>
           </div>
         </div>
       )}
@@ -634,7 +1018,9 @@ export default function LiveDashboard({ devices, positions }) {
           {isListOpen && (
             <div>
               <h3 style={{ margin: 0, color: '#F3F4F6', fontSize: '14px', fontWeight: '700' }}>Flota Activa ({filteredDevices.length})</h3>
-              <p style={{ margin: '2px 0 0 0', color: '#9CA3AF', fontSize: '10px', textTransform: 'uppercase', fontWeight: '600' }}>Filtro: {filter}</p>
+              <p style={{ margin: '2px 0 0 0', color: filter === 'overspeed' ? '#FCA5A5' : '#9CA3AF', fontSize: '10px', textTransform: 'uppercase', fontWeight: '600' }}>
+                Filtro: {filterLabels[filter] || filter}
+              </p>
             </div>
           )}
           <button onClick={() => setIsListOpen(!isListOpen)} style={{ background: isListOpen ? 'rgba(255,255,255,0.05)' : 'transparent', border: 'none', color: '#9CA3AF', cursor: 'pointer', fontSize: isListOpen ? '14px' : '18px', width: isListOpen ? '28px' : '100%', height: isListOpen ? '28px' : '100%', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s' }}>
@@ -656,11 +1042,18 @@ export default function LiveDashboard({ devices, positions }) {
 
         {isListOpen && (
           <div style={{ overflowY: 'auto', flex: 1, padding: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {filteredDevices.length === 0 && filter === 'overspeed' && (
+              <div style={{ textAlign: 'center', padding: '30px 12px', color: '#9CA3AF', fontSize: '12px' }}>
+                ✅ Ningún vehículo supera los <b>{speedLimit} km/h</b> en este momento.
+              </div>
+            )}
+
             {filteredDevices.map(device => {
               const pos = getDevicePosition(device.id);
               const isMoving = pos && pos.speed > 0;
               const isSelected = selectedDevice?.id === device.id;
               const isArmed = armedDevices[device.id] || false;
+              const isOverspeed = isDeviceOverspeed(device, pos);
               
               const isUnknown = !device.lastUpdate;
               const isSuspended = checkIsSuspended(device);
@@ -669,13 +1062,14 @@ export default function LiveDashboard({ devices, positions }) {
               if (isSuspended) statusDotColor = '#374151'; 
               else if (isUnknown) statusDotColor = '#9CA3AF'; 
               else if (device.status !== 'online') statusDotColor = '#EF4444'; 
+              else if (isOverspeed) statusDotColor = '#EF4444';
               else if (isMoving) statusDotColor = '#10B981'; 
 
               let listStatusText = '0 km/h';
               if (isSuspended) listStatusText = '🚫 Servicio Suspendido';
               else if (isUnknown) listStatusText = 'Nunca conectado';
               else if (device.status !== 'online') listStatusText = 'Apagado';
-              else if (pos) listStatusText = `${(pos.speed * 1.852).toFixed(0)} km/h`;
+              else if (pos) listStatusText = `${isOverspeed ? '🚨 ' : ''}${(pos.speed * 1.852).toFixed(0)} km/h`;
 
               const batteryInfo = getBatteryInfo(device, pos);
               const rawIgnition = pos?.attributes?.ignition;
@@ -688,14 +1082,23 @@ export default function LiveDashboard({ devices, positions }) {
                 <div 
                   key={device.id} 
                   onClick={() => handleDeviceClick(device, pos)}
-                  style={{ padding: '12px', borderRadius: '10px', cursor: 'pointer', backgroundColor: isSelected ? 'rgba(37, 99, 235, 0.18)' : 'rgba(255,255,255,0.02)', border: isSelected ? '1px solid rgba(59, 130, 246, 0.4)' : (isArmed ? '1px solid rgba(234, 179, 8, 0.3)' : '1px solid rgba(255,255,255,0.04)'), transition: 'all 0.2s ease', display: 'flex', flexDirection: 'column', gap: '10px', opacity: isSuspended ? 0.6 : 1 }}
+                  style={{
+                    padding: '12px', borderRadius: '10px', cursor: 'pointer',
+                    backgroundColor: isOverspeed
+                      ? (isSelected ? 'rgba(220, 38, 38, 0.28)' : 'rgba(239, 68, 68, 0.14)')
+                      : (isSelected ? 'rgba(37, 99, 235, 0.18)' : 'rgba(255,255,255,0.02)'),
+                    border: isOverspeed
+                      ? '1px solid rgba(239, 68, 68, 0.7)'
+                      : (isSelected ? '1px solid rgba(59, 130, 246, 0.4)' : (isArmed ? '1px solid rgba(234, 179, 8, 0.3)' : '1px solid rgba(255,255,255,0.04)')),
+                    transition: 'all 0.2s ease', display: 'flex', flexDirection: 'column', gap: '10px', opacity: isSuspended ? 0.6 : 1
+                  }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: statusDotColor, boxShadow: `0 0 8px ${statusDotColor}`, flexShrink: 0 }}></div>
                     
                     <div style={{ overflow: 'hidden', flex: 1 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong style={{ color: isSelected ? '#60A5FA' : (isArmed ? '#FDE047' : '#F9FAFB'), fontSize: '12.5px', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden', fontWeight: '600', textDecoration: isSuspended ? 'line-through' : 'none' }}>
+                        <strong style={{ color: isOverspeed ? '#FCA5A5' : (isSelected ? '#60A5FA' : (isArmed ? '#FDE047' : '#F9FAFB')), fontSize: '12.5px', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden', fontWeight: '600', textDecoration: isSuspended ? 'line-through' : 'none' }}>
                           {isSuspended ? '🚫 ' : ''}{device.name}
                         </strong>
                         
@@ -721,7 +1124,7 @@ export default function LiveDashboard({ devices, positions }) {
                       </div>
                       
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
-                        <span style={{ fontSize: '11px', color: isSuspended ? '#EF4444' : '#9CA3AF', fontWeight: '500' }}>
+                        <span style={{ fontSize: '11px', color: isSuspended || isOverspeed ? '#EF4444' : '#9CA3AF', fontWeight: isOverspeed ? '800' : '500' }}>
                           {listStatusText}
                         </span>
                         
@@ -776,6 +1179,127 @@ export default function LiveDashboard({ devices, positions }) {
           </div>
         )}
       </div>
+
+      {/* 🎓 MODAL DE TUTORIAL CORTO: NUEVA ACTUALIZACIÓN VELOCIDAD EN VIVO */}
+      {showTutorial && (
+        <div
+          onClick={handleCloseTutorial}
+          style={{
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            backgroundColor: 'rgba(2, 6, 23, 0.72)', backdropFilter: 'blur(5px)',
+            zIndex: 100000, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            padding: '16px'
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: '#111827', borderRadius: '16px', width: '100%', maxWidth: '410px',
+              border: '1px solid rgba(239, 68, 68, 0.45)',
+              boxShadow: '0 25px 50px -12px rgba(0,0,0,0.8), 0 0 25px rgba(239, 68, 68, 0.18)',
+              overflow: 'hidden', animation: 'tutorialPopIn 0.25s ease-out'
+            }}
+          >
+            {/* CABECERA */}
+            <div style={{ padding: '16px 20px 12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #1F2937' }}>
+              <span style={{ backgroundColor: 'rgba(239, 68, 68, 0.16)', color: '#FCA5A5', border: '1px solid rgba(239, 68, 68, 0.4)', fontSize: '10px', fontWeight: '800', padding: '3px 9px', borderRadius: '999px', letterSpacing: '0.6px' }}>
+                ✨ {currentStepData.badge}
+              </span>
+              <button
+                onClick={handleCloseTutorial}
+                title="Cerrar tutorial"
+                style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: '#9CA3AF', width: '28px', height: '28px', borderRadius: '50%', cursor: 'pointer', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* CONTENIDO DEL PASO */}
+            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <h3 style={{ margin: '0 0 6px 0', color: '#FFFFFF', fontSize: '18px', fontWeight: '800' }}>
+                  {currentStepData.title}
+                </h3>
+                <p style={{ margin: 0, color: '#D1D5DB', fontSize: '13px', lineHeight: '1.5' }}>
+                  {currentStepData.description}
+                </p>
+              </div>
+
+              {/* VISTA PREVIA VISUAL */}
+              {currentStepData.preview}
+
+              {/* TIP DESTACADO */}
+              <div style={{ backgroundColor: 'rgba(37, 99, 235, 0.1)', borderLeft: '3px solid #3B82F6', padding: '10px 12px', borderRadius: '6px', color: '#BFDBFE', fontSize: '12px', lineHeight: '1.45' }}>
+                💡 {currentStepData.highlight}
+              </div>
+
+              {/* INDICADORES DE PROGRESO (PUNTOS) */}
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', marginTop: '2px' }}>
+                {TUTORIAL_STEPS.map((_, idx) => (
+                  <button
+                    key={idx}
+                    onClick={() => setTutorialStep(idx)}
+                    aria-label={`Ir al paso ${idx + 1}`}
+                    style={{
+                      width: tutorialStep === idx ? '24px' : '8px',
+                      height: '8px',
+                      borderRadius: '999px',
+                      border: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      backgroundColor: tutorialStep === idx ? '#EF4444' : '#374151',
+                      transition: 'all 0.2s ease'
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* PIE CON BOTONES DE NAVEGACIÓN */}
+            <div style={{ padding: '14px 20px', backgroundColor: 'rgba(0,0,0,0.25)', borderTop: '1px solid #1F2937', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+              {tutorialStep === 0 ? (
+                <button
+                  onClick={handleCloseTutorial}
+                  style={{ background: 'none', border: 'none', color: '#9CA3AF', fontSize: '12px', fontWeight: '600', cursor: 'pointer', padding: '6px 4px' }}
+                >
+                  Omitir
+                </button>
+              ) : (
+                <button
+                  onClick={() => setTutorialStep(prev => prev - 1)}
+                  style={{ backgroundColor: '#1F2937', border: '1px solid #374151', color: '#E5E7EB', fontSize: '12px', fontWeight: '700', cursor: 'pointer', padding: '8px 14px', borderRadius: '8px' }}
+                >
+                  ← Anterior
+                </button>
+              )}
+
+              {!isLastTutorialStep ? (
+                <button
+                  onClick={() => setTutorialStep(prev => prev + 1)}
+                  style={{ backgroundColor: '#2563EB', border: 'none', color: 'white', fontSize: '12px', fontWeight: '700', cursor: 'pointer', padding: '8px 16px', borderRadius: '8px', boxShadow: '0 4px 10px rgba(37, 99, 235, 0.35)' }}
+                >
+                  Siguiente →
+                </button>
+              ) : (
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    onClick={handleCloseTutorial}
+                    style={{ backgroundColor: '#1F2937', border: '1px solid #374151', color: '#D1D5DB', fontSize: '12px', fontWeight: '700', cursor: 'pointer', padding: '8px 12px', borderRadius: '8px' }}
+                  >
+                    Entendido
+                  </button>
+                  <button
+                    onClick={handleTryLiveSpeedFromTutorial}
+                    style={{ backgroundColor: '#DC2626', border: 'none', color: 'white', fontSize: '12px', fontWeight: '800', cursor: 'pointer', padding: '8px 14px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(220, 38, 38, 0.45)' }}
+                  >
+                    ⚡ Probar ahora
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL PARA ELEGIR EL SPRITE */}
       {iconEditModal.isOpen && (
