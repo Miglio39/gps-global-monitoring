@@ -59,7 +59,11 @@ export default function ChristmasTheme() {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
   useEffect(() => {
-    const handleResize = () => setIsMobile(window.innerWidth <= 768);
+    const handleResize = () => {
+      const mobile = window.innerWidth <= 768;
+      setIsMobile(mobile);
+      if (mobile) setShowMenu(false);
+    };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
@@ -68,7 +72,7 @@ export default function ChristmasTheme() {
   const snowflakes = useMemo(() => {
     const count = isMobile ? 28 : 48;
     return Array.from({ length: count }, (_, idx) => {
-      const layer = idx % 3; // 0: fondo, 1: medio, 2: primer plano
+      const layer = idx % 3;
       return {
         id: idx,
         char: SNOW_CHARS[idx % SNOW_CHARS.length],
@@ -87,7 +91,6 @@ export default function ChristmasTheme() {
     const count = isMobile ? 11 : 22;
     return Array.from({ length: count }, (_, idx) => {
       const item = BULB_PALETTE[idx % BULB_PALETTE.length];
-      // Efecto de curva colgante
       const drop = idx % 2 === 0 ? 11 : 17;
       return {
         id: idx,
@@ -170,15 +173,8 @@ export default function ChristmasTheme() {
           to { opacity: 1; transform: translate(-50%, 0) scale(1); }
         }
 
-        @keyframes xmas-shimmer {
-          0% { background-position: -200% center; }
-          100% { background-position: 200% center; }
-        }
-
         ${isActive ? `
-          /* === TRANSFORMACIÓN VISUAL NAVIDEÑA DE LA PLATAFORMA === */
-
-          /* Sidebar corporativo vestido de Navidad (rojo vino + verde pino + borde dorado) */
+          /* Sidebar corporativo vestido de Navidad */
           .sidebar {
             background: linear-gradient(180deg, #450A0A 0%, #1F1215 48%, #063426 100%) !important;
             border-right: 2px solid rgba(251, 191, 36, 0.55) !important;
@@ -223,7 +219,7 @@ export default function ChristmasTheme() {
             box-shadow: inset 0 0 38px rgba(185, 28, 28, 0.22), inset 0 4px 18px rgba(251, 191, 36, 0.16);
           }
 
-          /* Menú de usuario y tarjetas oscuras con acento dorado festivo */
+          /* Menú de usuario con acento dorado festivo */
           .user-menu-dropdown {
             border: 1.5px solid rgba(251, 191, 36, 0.5) !important;
             box-shadow: 0 8px 25px rgba(185, 28, 28, 0.4) !important;
@@ -272,7 +268,6 @@ export default function ChristmasTheme() {
             overflow: 'hidden'
           }}
         >
-          {/* Follaje de pino SVG con bayas rojas y estrellas doradas */}
           <svg
             viewBox="0 0 1200 44"
             preserveAspectRatio="none"
@@ -285,13 +280,11 @@ export default function ChristmasTheme() {
                 <stop offset="100%" stopColor="#047857" />
               </linearGradient>
             </defs>
-            {/* Guirnalda ondulada de pino */}
             <path
               d="M0,0 L1200,0 L1200,14 Q1150,32 1100,14 Q1050,32 1000,14 Q950,32 900,14 Q850,32 800,14 Q750,32 700,14 Q650,32 600,14 Q550,32 500,14 Q450,32 400,14 Q350,32 300,14 Q250,32 200,14 Q150,32 100,14 Q50,32 0,14 Z"
               fill="url(#pineGrad)"
               opacity="0.92"
             />
-            {/* Cinta dorada entrelazada */}
             <path
               d="M0,11 Q50,25 100,11 T200,11 T300,11 T400,11 T500,11 T600,11 T700,11 T800,11 T900,11 T1000,11 T1100,11 T1200,11"
               fill="none"
@@ -300,7 +293,6 @@ export default function ChristmasTheme() {
               strokeDasharray="10 8"
               opacity="0.9"
             />
-            {/* Bayas rojas de muérdago */}
             {[50, 150, 250, 350, 450, 550, 650, 750, 850, 950, 1050, 1150].map((x) => (
               <g key={x}>
                 <circle cx={x - 4} cy="16" r="3" fill="#EF4444" />
@@ -310,7 +302,6 @@ export default function ChristmasTheme() {
             ))}
           </svg>
 
-          {/* Fila de bombillos colgantes con halo intenso */}
           <div
             style={{
               position: 'absolute',
@@ -333,9 +324,7 @@ export default function ChristmasTheme() {
                   marginTop: `${isMobile ? bulb.drop - 4 : bulb.drop}px`
                 }}
               >
-                {/* Casquillo */}
                 <div style={{ width: '5px', height: '5px', backgroundColor: '#1E293B', borderRadius: '1px', border: '0.5px solid #94A3B8' }} />
-                {/* Bombillo */}
                 <div
                   style={{
                     width: isMobile ? '9px' : '11px',
@@ -352,10 +341,9 @@ export default function ChristmasTheme() {
         </div>
       )}
 
-      {/* 2. ESFERAS NAVIDEÑAS COLGANTES EN LAS ESQUINAS (SOLO ESCRITORIO PARA NO SATURAR MÓVIL) */}
+      {/* 2. ESFERAS NAVIDEÑAS COLGANTES EN LAS ESQUINAS (SOLO ESCRITORIO) */}
       {isFull && !isMobile && (
         <>
-          {/* Adorno colgante izquierdo (sobre el mapa, sin estorbar controles en top:80px) */}
           <div
             aria-hidden="true"
             style={{
@@ -400,7 +388,6 @@ export default function ChristmasTheme() {
             </div>
           </div>
 
-          {/* Adorno colgante superior derecho (desplazado a la izquierda del panel flotante) */}
           <div
             aria-hidden="true"
             style={{
@@ -558,115 +545,117 @@ export default function ChristmasTheme() {
         </div>
       )}
 
-      {/* 6. CONTROL FLOTANTE DE MODO NAVIDAD (FULL / SUAVE / APAGADO) */}
-      <div
-        style={{
-          position: 'fixed',
-          ...(isMobile
-            ? { top: '16px', right: '68px' }
-            : { bottom: '92px', left: '50px' }),
-          zIndex: 62000
-        }}
-      >
-        <button
-          onClick={() => setShowMenu((prev) => !prev)}
-          title="Configurar Modo Navidad"
+      {/* 6. CONTROL FLOTANTE DE MODO NAVIDAD (SOLO ESCRITORIO — OCULTO EN MÓVILES) */}
+      {!isMobile && (
+        <div
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            height: '36px',
-            padding: isMobile ? '0 10px' : '0 13px',
-            borderRadius: '999px',
-            background: isActive
-              ? 'linear-gradient(135deg, #DC2626 0%, #991B1B 60%, #065F46 100%)'
-              : 'rgba(17, 24, 39, 0.92)',
-            border: isActive ? '1.5px solid #FBBF24' : '1px solid #4B5563',
-            color: '#FFFFFF',
-            fontSize: '12px',
-            fontWeight: '800',
-            cursor: 'pointer',
-            boxShadow: isActive
-              ? '0 4px 16px rgba(220, 38, 38, 0.55), 0 0 10px rgba(251, 191, 36, 0.35)'
-              : '0 4px 10px rgba(0,0,0,0.45)',
-            transition: 'all 0.2s ease'
+            position: 'fixed',
+            bottom: '92px',
+            left: '50px',
+            zIndex: 62000
           }}
         >
-          <span style={{ fontSize: '15px' }}>{isActive ? '🎄' : '❄️'}</span>
-          {!isMobile && <span>{isActive ? 'Navidad' : 'Normal'}</span>}
-        </button>
-
-        {showMenu && (
-          <div
+          <button
+            onClick={() => setShowMenu((prev) => !prev)}
+            title="Configurar Modo Navidad"
             style={{
-              position: 'absolute',
-              ...(isMobile ? { top: '44px', right: 0 } : { bottom: '44px', left: 0 }),
-              width: '190px',
-              backgroundColor: 'rgba(17, 24, 39, 0.96)',
-              backdropFilter: 'blur(12px)',
-              border: '1.5px solid rgba(251, 191, 36, 0.55)',
-              borderRadius: '12px',
-              padding: '8px',
-              boxShadow: '0 12px 28px rgba(0, 0, 0, 0.7)',
               display: 'flex',
-              flexDirection: 'column',
-              gap: '5px'
+              alignItems: 'center',
+              gap: '6px',
+              height: '36px',
+              padding: '0 13px',
+              borderRadius: '999px',
+              background: isActive
+                ? 'linear-gradient(135deg, #DC2626 0%, #991B1B 60%, #065F46 100%)'
+                : 'rgba(17, 24, 39, 0.92)',
+              border: isActive ? '1.5px solid #FBBF24' : '1px solid #4B5563',
+              color: '#FFFFFF',
+              fontSize: '12px',
+              fontWeight: '800',
+              cursor: 'pointer',
+              boxShadow: isActive
+                ? '0 4px 16px rgba(220, 38, 38, 0.55), 0 0 10px rgba(251, 191, 36, 0.35)'
+                : '0 4px 10px rgba(0,0,0,0.45)',
+              transition: 'all 0.2s ease'
             }}
           >
-            <div style={{ fontSize: '10px', color: '#FDE047', fontWeight: '800', padding: '2px 6px 4px', borderBottom: '1px solid #1F2937', letterSpacing: '0.5px' }}>
-              ✨ AMBIENTE NAVIDEÑO
+            <span style={{ fontSize: '15px' }}>{isActive ? '🎄' : '❄️'}</span>
+            <span>{isActive ? 'Navidad' : 'Normal'}</span>
+          </button>
+
+          {showMenu && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: '44px',
+                left: 0,
+                width: '190px',
+                backgroundColor: 'rgba(17, 24, 39, 0.96)',
+                backdropFilter: 'blur(12px)',
+                border: '1.5px solid rgba(251, 191, 36, 0.55)',
+                borderRadius: '12px',
+                padding: '8px',
+                boxShadow: '0 12px 28px rgba(0, 0, 0, 0.7)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '5px'
+              }}
+            >
+              <div style={{ fontSize: '10px', color: '#FDE047', fontWeight: '800', padding: '2px 6px 4px', borderBottom: '1px solid #1F2937', letterSpacing: '0.5px' }}>
+                ✨ AMBIENTE NAVIDEÑO
+              </div>
+              <button
+                onClick={() => changeMode('full')}
+                style={{
+                  textAlign: 'left',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  backgroundColor: mode === 'full' ? '#DC2626' : 'transparent',
+                  color: mode === 'full' ? '#FFFFFF' : '#D1D5DB'
+                }}
+              >
+                🎅 Navidad Completa
+              </button>
+              <button
+                onClick={() => changeMode('lite')}
+                style={{
+                  textAlign: 'left',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  backgroundColor: mode === 'lite' ? '#059669' : 'transparent',
+                  color: mode === 'lite' ? '#FFFFFF' : '#D1D5DB'
+                }}
+              >
+                ❄️ Solo Nieve y Colores
+              </button>
+              <button
+                onClick={() => changeMode('off')}
+                style={{
+                  textAlign: 'left',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  backgroundColor: mode === 'off' ? '#374151' : 'transparent',
+                  color: mode === 'off' ? '#FFFFFF' : '#9CA3AF'
+                }}
+              >
+                🚫 Desactivar Efectos
+              </button>
             </div>
-            <button
-              onClick={() => changeMode('full')}
-              style={{
-                textAlign: 'left',
-                padding: '8px 10px',
-                borderRadius: '8px',
-                border: 'none',
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: '700',
-                backgroundColor: mode === 'full' ? '#DC2626' : 'transparent',
-                color: mode === 'full' ? '#FFFFFF' : '#D1D5DB'
-              }}
-            >
-              🎅 Navidad Completa
-            </button>
-            <button
-              onClick={() => changeMode('lite')}
-              style={{
-                textAlign: 'left',
-                padding: '8px 10px',
-                borderRadius: '8px',
-                border: 'none',
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: '700',
-                backgroundColor: mode === 'lite' ? '#059669' : 'transparent',
-                color: mode === 'lite' ? '#FFFFFF' : '#D1D5DB'
-              }}
-            >
-              ❄️ Solo Nieve y Colores
-            </button>
-            <button
-              onClick={() => changeMode('off')}
-              style={{
-                textAlign: 'left',
-                padding: '8px 10px',
-                borderRadius: '8px',
-                border: 'none',
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: '700',
-                backgroundColor: mode === 'off' ? '#374151' : 'transparent',
-                color: mode === 'off' ? '#FFFFFF' : '#9CA3AF'
-              }}
-            >
-              🚫 Desactivar Efectos
-            </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
