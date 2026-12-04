@@ -43,8 +43,9 @@ export default function LiveDashboard({ devices, positions }) {
   
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Lógica Responsive
+  // Lógica Responsive (celular < 768px | celular + tablet <= 1024px)
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const [isMobileOrTablet, setIsMobileOrTablet] = useState(window.innerWidth <= 1024);
   const [isListOpen, setIsListOpen] = useState(window.innerWidth >= 768);
 
   const [armedDevices, setArmedDevices] = useState({});
@@ -63,13 +64,16 @@ export default function LiveDashboard({ devices, positions }) {
   const [speedLimit, setSpeedLimit] = useState(80); 
   const [notificationFilter, setNotificationFilter] = useState('ALL');
 
-  // === ⚡ MODO VELOCIDAD EN VIVO (RADAR AUTOMÁTICO) ===
+  // === ⚡ MODO VELOCIDAD EN VIVO (SOLO ESCRITORIO) ===
   const [liveSpeedMode, setLiveSpeedMode] = useState(false);
   const markerRefs = useRef({});
   const lastAutoSelectedIdRef = useRef(null);
 
-  // === 🎓 TUTORIAL CORTO DE LA NUEVA ACTUALIZACIÓN ===
-  const [showTutorial, setShowTutorial] = useState(() => !localStorage.getItem(TUTORIAL_STORAGE_KEY));
+  // === 🎓 TUTORIAL CORTO DE LA NUEVA ACTUALIZACIÓN (SOLO ESCRITORIO) ===
+  const [showTutorial, setShowTutorial] = useState(() => {
+    if (window.innerWidth <= 1024) return false;
+    return !localStorage.getItem(TUTORIAL_STORAGE_KEY);
+  });
   const [tutorialStep, setTutorialStep] = useState(0);
   
   // === 🛣️ ESTADOS PARA KILOMETRAJE RECORRIDO EN EL DÍA ===
@@ -139,6 +143,7 @@ export default function LiveDashboard({ devices, positions }) {
 
   const handleOpenTutorial = (e) => {
     if (e) e.stopPropagation();
+    if (isMobileOrTablet) return;
     setShowLayerMenu(false);
     setShowNotifications(false);
     setTutorialStep(0);
@@ -270,8 +275,20 @@ export default function LiveDashboard({ devices, positions }) {
     const handleResize = () => {
       const currentWidth = window.innerWidth;
       const mobile = currentWidth < 768;
+      const mobileOrTablet = currentWidth <= 1024;
       setIsMobile(mobile);
-      if (mobile && prevWidth >= 768) { setIsListOpen(false); }
+      setIsMobileOrTablet(mobileOrTablet);
+
+      if (mobile && prevWidth >= 768) {
+        setIsListOpen(false);
+      }
+
+      if (mobileOrTablet) {
+        setLiveSpeedMode(false);
+        setShowTutorial(false);
+        setFilter(prev => (prev === 'overspeed' ? 'all' : prev));
+      }
+
       prevWidth = currentWidth;
     };
     window.addEventListener('resize', handleResize);
@@ -290,7 +307,7 @@ export default function LiveDashboard({ devices, positions }) {
 
   // === ⚡ MOTOR DE AUTO-SELECCIÓN Y SEGUIMIENTO EN VELOCIDAD EN VIVO ===
   useEffect(() => {
-    if (!liveSpeedMode) {
+    if (!liveSpeedMode || isMobileOrTablet) {
       lastAutoSelectedIdRef.current = null;
       return;
     }
@@ -326,7 +343,7 @@ export default function LiveDashboard({ devices, positions }) {
         map.panTo([targetPos.latitude, targetPos.longitude], { animate: true });
       }
     }
-  }, [liveSpeedMode, positions, devices, speedLimit, map, selectedDevice]);
+  }, [liveSpeedMode, isMobileOrTablet, positions, devices, speedLimit, map, selectedDevice]);
 
   // === 🚀 MOTOR DE NOTIFICACIONES ===
   useEffect(() => {
@@ -405,6 +422,7 @@ export default function LiveDashboard({ devices, positions }) {
 
   const toggleLiveSpeedMode = (e) => {
     if (e) e.stopPropagation();
+    if (isMobileOrTablet) return;
     const nextState = !liveSpeedMode;
     setLiveSpeedMode(nextState);
     setShowLayerMenu(false);
@@ -421,7 +439,7 @@ export default function LiveDashboard({ devices, positions }) {
 
   const handleFilterChange = (newFilter) => {
     setFilter(newFilter);
-    if (newFilter === 'overspeed') {
+    if (newFilter === 'overspeed' && !isMobileOrTablet) {
       setLiveSpeedMode(true);
       lastAutoSelectedIdRef.current = null;
     } else {
@@ -739,76 +757,79 @@ export default function LiveDashboard({ devices, positions }) {
             )}
           </div>
 
-          {/* 3. ⚡ BOTÓN DE VELOCIDAD EN VIVO (RADAR AUTOMÁTICO) */}
-          <div style={{ position: 'relative' }}>
-            <button
-              onClick={toggleLiveSpeedMode}
-              title={liveSpeedMode ? 'Desactivar Radar de Velocidad en Vivo' : `Activar Velocidad en Vivo (> ${speedLimit} km/h)`}
-              style={{
-                backgroundColor: liveSpeedMode ? '#DC2626' : 'rgba(15, 23, 42, 0.95)',
-                border: liveSpeedMode ? '2px solid #FCA5A5' : '2px solid rgba(0,0,0,0.2)',
-                borderRadius: '4px',
-                width: '34px',
-                height: '34px',
-                cursor: 'pointer',
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                boxShadow: liveSpeedMode ? '0 0 12px rgba(239, 68, 68, 0.85)' : '0 1px 5px rgba(0,0,0,0.65)',
-                position: 'relative',
-                transition: 'all 0.2s'
-              }}
-            >
-              <span style={{ fontSize: '16px' }}>⚡</span>
-              {overspeedCount > 0 && (
-                <span style={{
-                  position: 'absolute', top: '-6px', right: '-6px', backgroundColor: '#EF4444',
-                  color: 'white', fontSize: '10px', fontWeight: 'bold', width: '18px', height: '18px',
-                  borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center',
-                  border: '1px solid white', boxShadow: '0 2px 4px rgba(0,0,0,0.4)', animation: 'pulse 1.2s infinite'
-                }}>
-                  {overspeedCount > 9 ? '9+' : overspeedCount}
-                </span>
-              )}
-            </button>
-          </div>
+          {/* 3 y 4. ⚡ VELOCIDAD EN VIVO Y ? GUÍA RÁPIDA (SOLO ESCRITORIO — OCULTOS EN CELULARES Y TABLETS) */}
+          {!isMobileOrTablet && (
+            <>
+              <div style={{ position: 'relative' }}>
+                <button
+                  onClick={toggleLiveSpeedMode}
+                  title={liveSpeedMode ? 'Desactivar Radar de Velocidad en Vivo' : `Activar Velocidad en Vivo (> ${speedLimit} km/h)`}
+                  style={{
+                    backgroundColor: liveSpeedMode ? '#DC2626' : 'rgba(15, 23, 42, 0.95)',
+                    border: liveSpeedMode ? '2px solid #FCA5A5' : '2px solid rgba(0,0,0,0.2)',
+                    borderRadius: '4px',
+                    width: '34px',
+                    height: '34px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    boxShadow: liveSpeedMode ? '0 0 12px rgba(239, 68, 68, 0.85)' : '0 1px 5px rgba(0,0,0,0.65)',
+                    position: 'relative',
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  <span style={{ fontSize: '16px' }}>⚡</span>
+                  {overspeedCount > 0 && (
+                    <span style={{
+                      position: 'absolute', top: '-6px', right: '-6px', backgroundColor: '#EF4444',
+                      color: 'white', fontSize: '10px', fontWeight: 'bold', width: '18px', height: '18px',
+                      borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center',
+                      border: '1px solid white', boxShadow: '0 2px 4px rgba(0,0,0,0.4)', animation: 'pulse 1.2s infinite'
+                    }}>
+                      {overspeedCount > 9 ? '9+' : overspeedCount}
+                    </span>
+                  )}
+                </button>
+              </div>
 
-          {/* 4. 🎓 BOTÓN DE TUTORIAL / GUÍA RÁPIDA */}
-          <div style={{ position: 'relative' }}>
-            <button
-              onClick={handleOpenTutorial}
-              title="Ver guía rápida: Radar de Velocidad en Vivo"
-              style={{
-                backgroundColor: 'rgba(15, 23, 42, 0.95)',
-                border: '2px solid rgba(59, 130, 246, 0.45)',
-                borderRadius: '4px',
-                width: '34px',
-                height: '34px',
-                cursor: 'pointer',
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                boxShadow: '0 1px 5px rgba(0,0,0,0.65)',
-                color: '#60A5FA',
-                fontWeight: '900',
-                fontSize: '15px',
-                transition: 'all 0.2s'
-              }}
-            >
-              ?
-            </button>
-          </div>
+              <div style={{ position: 'relative' }}>
+                <button
+                  onClick={handleOpenTutorial}
+                  title="Ver guía rápida: Radar de Velocidad en Vivo"
+                  style={{
+                    backgroundColor: 'rgba(15, 23, 42, 0.95)',
+                    border: '2px solid rgba(59, 130, 246, 0.45)',
+                    borderRadius: '4px',
+                    width: '34px',
+                    height: '34px',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    boxShadow: '0 1px 5px rgba(0,0,0,0.65)',
+                    color: '#60A5FA',
+                    fontWeight: '900',
+                    fontSize: '15px',
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  ?
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
-        {/* === ⚡ BARRA FLOTANTE HUD: RADAR DE VELOCIDAD EN VIVO === */}
-        {liveSpeedMode && (
+        {/* === ⚡ BARRA FLOTANTE HUD: RADAR DE VELOCIDAD EN VIVO (SOLO ESCRITORIO) === */}
+        {!isMobileOrTablet && liveSpeedMode && (
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
               position: 'absolute',
-              ...(isMobile
-                ? { bottom: '15px', left: '10px', right: '10px' }
-                : { top: '15px', left: '60px', maxWidth: isListOpen ? 'calc(100vw - 470px)' : '560px' }),
+              top: '15px',
+              left: '60px',
+              maxWidth: isListOpen ? 'calc(100vw - 470px)' : '560px',
               zIndex: 9998,
               backgroundColor: 'rgba(17, 24, 39, 0.94)',
               backdropFilter: 'blur(12px)',
@@ -1004,10 +1025,12 @@ export default function LiveDashboard({ devices, positions }) {
           <div onClick={() => handleFilterChange('unknown')} style={{...styles.kpiCard, pointerEvents: 'auto', border: filter === 'unknown' ? '1.5px solid #9CA3AF' : '1px solid rgba(255,255,255,0.1)'}}>
             <span style={styles.kpiLabel}>Nunca</span><span style={{...styles.kpiValue, color: '#9CA3AF'}}>{unknownCount}</span>
           </div>
-          <div onClick={toggleLiveSpeedMode} style={{...styles.kpiCard, pointerEvents: 'auto', backgroundColor: liveSpeedMode ? 'rgba(220, 38, 38, 0.9)' : 'rgba(17, 24, 39, 0.85)', border: liveSpeedMode || overspeedCount > 0 ? '1.5px solid #EF4444' : '1px solid rgba(255,255,255,0.1)'}}>
-            <span style={{...styles.kpiLabel, color: liveSpeedMode ? '#FEE2E2' : '#FCA5A5'}}>⚡ Exceso Vel</span>
-            <span style={{...styles.kpiValue, color: liveSpeedMode ? '#FFFFFF' : '#EF4444'}}>{overspeedCount}</span>
-          </div>
+          {!isMobileOrTablet && (
+            <div onClick={toggleLiveSpeedMode} style={{...styles.kpiCard, pointerEvents: 'auto', backgroundColor: liveSpeedMode ? 'rgba(220, 38, 38, 0.9)' : 'rgba(17, 24, 39, 0.85)', border: liveSpeedMode || overspeedCount > 0 ? '1.5px solid #EF4444' : '1px solid rgba(255,255,255,0.1)'}}>
+              <span style={{...styles.kpiLabel, color: liveSpeedMode ? '#FEE2E2' : '#FCA5A5'}}>⚡ Exceso Vel</span>
+              <span style={{...styles.kpiValue, color: liveSpeedMode ? '#FFFFFF' : '#EF4444'}}>{overspeedCount}</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -1180,8 +1203,8 @@ export default function LiveDashboard({ devices, positions }) {
         )}
       </div>
 
-      {/* 🎓 MODAL DE TUTORIAL CORTO: NUEVA ACTUALIZACIÓN VELOCIDAD EN VIVO */}
-      {showTutorial && (
+      {/* 🎓 MODAL DE TUTORIAL CORTO: NUEVA ACTUALIZACIÓN VELOCIDAD EN VIVO (SOLO ESCRITORIO) */}
+      {!isMobileOrTablet && showTutorial && (
         <div
           onClick={handleCloseTutorial}
           style={{
