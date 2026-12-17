@@ -23,7 +23,14 @@ const MenuIcon = ({ path }) => (
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('dashboard');
+  // === ✨ CAMBIO 1: Recordar el módulo actual en sessionStorage ===
+  const [activeTab, setActiveTab] = useState(
+    () => sessionStorage.getItem('activeTab') || 'dashboard'
+  );
+
+  useEffect(() => {
+    sessionStorage.setItem('activeTab', activeTab);
+  }, [activeTab]);
   const [devices, setDevices] = useState([]);
   const [positions, setPositions] = useState({});
   const [currentUser, setCurrentUser] = useState(null);
@@ -101,6 +108,9 @@ export default function Dashboard() {
   const handleLogout = () => {
     localStorage.removeItem('traccar_token');
     localStorage.removeItem('traccar_user');
+    // === ✨ CAMBIO 2: Limpiar pestañas guardadas al cerrar sesión ===
+    sessionStorage.removeItem('activeTab');
+    sessionStorage.removeItem('adminActiveTab');
     navigate('/login');
   };
 
