@@ -3,6 +3,7 @@ import { MapContainer, TileLayer, Marker, Popup, Polyline, useMapEvents, useMap 
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { API_BASE } from '../config';
+import { getEffectiveQueryRange, filterHiddenRecords } from '../utils/historyFilter';
 
 // Reparador automático del tamaño del mapa al ocultar el panel
 function MapResizer({ isMobilePanelOpen }) {
@@ -48,7 +49,7 @@ const movingIcon = new L.DivIcon({
   iconAnchor: [8, 8]
 });
 
-export default function RoutePlayback({ devices, token }) {
+export default function RoutePlayback({ devices, token, currentUser }) {
   const [reportConfig, setReportConfig] = useState({ deviceId: '', from: '', to: '' });
   const [quickRange, setQuickRange] = useState('today');
   
@@ -158,10 +159,28 @@ export default function RoutePlayback({ devices, token }) {
     setIsPlaying(false); 
     setPlaybackIndex(0);
     setAutoFollow(true); 
-    
+    setRouteData([]);
+    setStopsData([]);
+
+    const isAdmin = Boolean(currentUser?.administrator);
+    const selectedDevice = devices.find(d => String(d.id) === String(reportConfig.deviceId));
+
+    const rawFromDate = new Date(reportConfig.from);
+    const rawToDate = new Date(reportConfig.to);
+    if (reportConfig.to && reportConfig.to.endsWith('23:59')) {
+      rawToDate.setSeconds(59, 999);
+    }
+
+    // 🔒 Filtro de historial oculto antes de consultar Traccar
+    const effective = getEffectiveQueryRange(rawFromDate, rawToDate, selectedDevice, isAdmin);
+    if (effective.skipFetch) {
+      setIsFetching(false);
+      return;
+    }
+
     try {
-      const fromISO = new Date(reportConfig.from).toISOString();
-      const toISO = new Date(reportConfig.to).toISOString();
+      const fromISO = encodeURIComponent(effective.fromDate.toISOString());
+      const toISO = encodeURIComponent(effective.toDate.toISOString());
       const headers = { 'Authorization': `Basic ${token}`, 'Accept': 'application/json' };
 
       const [routeRes, stopsRes] = await Promise.all([
@@ -169,11 +188,25 @@ export default function RoutePlayback({ devices, token }) {
         fetch(`${API_BASE}/api/reports/stops?deviceId=${reportConfig.deviceId}&from=${fromISO}&to=${toISO}`, { headers })
       ]);
 
-      if(routeRes.ok && stopsRes.ok) {
-        const rData = await routeRes.json();
-        const sData = await stopsRes.json();
+      if (routeRes.ok && stopsRes.ok) {
+        const rawRoute = await routeRes.json();
+        const rawStops = await stopsRes.json();
+
+        const rData = filterHiddenRecords(
+          rawRoute,
+          selectedDevice,
+          isAdmin,
+          (pos) => pos.fixTime
+        );
+        const cleanStops = filterHiddenRecords(
+          rawStops,
+          selectedDevice,
+          isAdmin,
+          (stop) => stop.startTime,
+          (stop) => stop.endTime
+        );
         
-        const filteredStops = sData.filter(stop => stop.duration >= 300000);
+        const filteredStops = cleanStops.filter(stop => stop.duration >= 300000);
         
         setRouteData(rData);
         setStopsData(filteredStops);
@@ -370,9 +403,9 @@ export default function RoutePlayback({ devices, token }) {
                           setIsDeviceDropdownOpen(false);
                           setDeviceSearchTerm(''); // Limpiar buscador tras elegir
                         }}
-                        style={{ padding: '10px 12px', color: 'white', fontSize: '13px', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)', backgroundColor: reportConfig.deviceId == d.id ? 'rgba(59, 130, 246, 0.2)' : 'transparent' }}
+                        style={{ padding: '10px 12px', color: 'white', fontSize: '13px', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)', backgroundColor: String(reportConfig.deviceId) === String(d.id) ? 'rgba(59, 130, 246, 0.2)' : 'transparent' }}
                         onMouseEnter={(e) => e.target.style.backgroundColor = 'rgba(255,255,255,0.05)'}
-                        onMouseLeave={(e) => e.target.style.backgroundColor = reportConfig.deviceId == d.id ? 'rgba(59, 130, 246, 0.2)' : 'transparent'}
+                        onMouseLeave={(e) => e.target.style.backgroundColor = String(reportConfig.deviceId) === String(d.id) ? 'rgba(59, 130, 246, 0.2)' : 'transparent'}
                       >
                         {d.name}
                       </div>

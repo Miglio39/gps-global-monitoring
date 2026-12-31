@@ -105,6 +105,13 @@ export default function Dashboard() {
     return () => clearInterval(interval);
   }, [token, navigate]);
 
+  // === ✨ Actualiza el dispositivo al instante al guardar reglas de historial oculto ===
+  const handleDeviceUpdated = (updatedDevice) => {
+    setDevices((prev) =>
+      prev.map((d) => (d.id === updatedDevice.id ? updatedDevice : d))
+    );
+  };
+
   const handleLogout = () => {
     localStorage.removeItem('traccar_token');
     localStorage.removeItem('traccar_user');
@@ -343,18 +350,18 @@ export default function Dashboard() {
           )}
 
           <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }} onClick={() => showUserMenu && setShowUserMenu(false)}>
-            {activeTab === 'dashboard' && <LiveDashboard devices={devices} positions={positions} />}
-            {activeTab === 'route' && <RoutePlayback devices={devices} token={token} />}
-            {activeTab === 'report' && <Reports devices={devices} token={token} />}
+            {activeTab === 'dashboard' && <LiveDashboard devices={devices} positions={positions} currentUser={currentUser} />}
+            {activeTab === 'route' && <RoutePlayback devices={devices} token={token} currentUser={currentUser} />}
+            {activeTab === 'report' && <Reports devices={devices} token={token} currentUser={currentUser} />}
             
             {/* 👇 RENDERIZADO DEL NUEVO MÓDULO DE ESTADÍSTICAS */}
-            {activeTab === 'statistics' && <Statistics devices={devices} positions={positions} token={token} />}
+            {activeTab === 'statistics' && <Statistics devices={devices} positions={positions} token={token} currentUser={currentUser} />}
 
             {/* RENDERIZADO DE RUTAS LABORALES PÚBLICO PARA TODOS */}
-            {activeTab === 'workRoutes' && <WorkRoutesReport devices={devices} />} 
+            {activeTab === 'workRoutes' && <WorkRoutesReport devices={devices} currentUser={currentUser} />} 
             
             {activeTab === 'geofences' && <Geofences />}
-            {activeTab === 'alerts' && <Alerts devices={devices} token={token} />} 
+            {activeTab === 'alerts' && <Alerts devices={devices} token={token} currentUser={currentUser} />} 
             {activeTab === 'share' && <ShareLocation devices={devices} token={token} />}
             {activeTab === 'mantenimientos' && <Maintenance devices={devices} token={token} />}
             
@@ -362,7 +369,14 @@ export default function Dashboard() {
             {activeTab === 'drivers' && <DriversManagement token={token} />}
             
             {/* EL PANEL DE ADMINISTRACIÓN SIGUE ESTRICTAMENTE PROTEGIDO SÓLO PARA ADMINS */}
-            {currentUser?.administrator && activeTab === 'admin' && <AdminPanel devices={devices} token={token} currentUser={currentUser} />}
+            {currentUser?.administrator && activeTab === 'admin' && (
+              <AdminPanel
+                devices={devices}
+                token={token}
+                currentUser={currentUser}
+                onDeviceUpdated={handleDeviceUpdated}
+              />
+            )}
           </div>
         </div>
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getEffectiveQueryRange, filterHiddenRecords } from '../utils/historyFilter';
 
 // Llaves y Caché de Geocodificación
 const LOCATION_IQ_KEY = 'pk.e0a46bceeed78c708e78aacfc0b2942c';
@@ -443,7 +444,7 @@ const buildMasterVehicleStats = (deviceId, deviceName, rawRoute, rawTrips, rawSt
   };
 };
 
-export default function Reports({ devices, token }) {
+export default function Reports({ devices, token, currentUser }) {
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
 
   useEffect(() => {
@@ -561,15 +562,38 @@ export default function Reports({ devices, token }) {
     setEventsData([]);
     setStopsData([]);
 
-    const fromDate = new Date(reportConfig.from);
-    const toDate = new Date(reportConfig.to);
+    const isAdmin = Boolean(currentUser?.administrator);
+    const selectedDevice = devices.find((d) => String(d.id) === String(reportConfig.deviceId));
+    const isFleetType =
+      reportType === 'fleet_speed' ||
+      reportType === 'fleet_behavior' ||
+      reportType === 'fleet_driving_hours' ||
+      reportType === 'fleet_monthly_trips' ||
+      reportType === 'fleet_billing' ||
+      reportType === 'fleet_master';
+
+    const rawFromDate = new Date(reportConfig.from);
+    const rawToDate = new Date(reportConfig.to);
     // Incluye los últimos 59 segundos cuando el cierre es a las 23:59
     if (reportConfig.to && reportConfig.to.endsWith('23:59')) {
-      toDate.setSeconds(59, 999);
+      rawToDate.setSeconds(59, 999);
     }
 
-    const fromISO = encodeURIComponent(fromDate.toISOString());
-    const toISO = encodeURIComponent(toDate.toISOString());
+    let fromISO = encodeURIComponent(rawFromDate.toISOString());
+    let toISO = encodeURIComponent(rawToDate.toISOString());
+
+    // 🔒 Filtro de historial oculto para reportes individuales
+    if (!isFleetType) {
+      const effective = getEffectiveQueryRange(rawFromDate, rawToDate, selectedDevice, isAdmin);
+      if (effective.skipFetch) {
+        setIsFetching(false);
+        setProgressMsg('');
+        return;
+      }
+      fromISO = encodeURIComponent(effective.fromDate.toISOString());
+      toISO = encodeURIComponent(effective.toDate.toISOString());
+    }
+
     const baseParams = `deviceId=${reportConfig.deviceId}&from=${fromISO}&to=${toISO}`;
     const headers = { Authorization: `Basic ${token}`, Accept: 'application/json' };
     const currentLimit = Number(speedLimit) || 80;
@@ -581,9 +605,13 @@ export default function Reports({ devices, token }) {
         const resRoute = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
 
         if (resRoute.ok) {
-          const rawRoute = await resRoute.json();
-          const deviceName =
-            devices.find((d) => String(d.id) === String(reportConfig.deviceId))?.name || 'Desconocido';
+          const rawRoute = filterHiddenRecords(
+            await resRoute.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
+          const deviceName = selectedDevice?.name || 'Desconocido';
           const dailyData = buildDailyMetricsFromRoute(rawRoute, reportConfig.deviceId, deviceName, currentLimit);
           setSummaryData(dailyData);
         }
@@ -601,7 +629,14 @@ export default function Reports({ devices, token }) {
           );
 
           const promises = chunk.map(async (device) => {
-            const params = `deviceId=${device.id}&from=${fromISO}&to=${toISO}`;
+            const devRange = getEffectiveQueryRange(rawFromDate, rawToDate, device, isAdmin);
+            if (devRange.skipFetch) {
+              return buildMasterVehicleStats(device.id, device.name, [], [], [], currentLimit);
+            }
+
+            const devFromISO = encodeURIComponent(devRange.fromDate.toISOString());
+            const devToISO = encodeURIComponent(devRange.toDate.toISOString());
+            const params = `deviceId=${device.id}&from=${devFromISO}&to=${devToISO}`;
             try {
               const [resRoute, resTrips, resStops] = await Promise.all([
                 fetch(`${BASE_URL}/api/reports/route?${params}`, { headers }),
@@ -609,9 +644,26 @@ export default function Reports({ devices, token }) {
                 fetch(`${BASE_URL}/api/reports/stops?${params}`, { headers })
               ]);
 
-              const rawRoute = resRoute.ok ? await resRoute.json() : [];
-              const rawTrips = resTrips.ok ? await resTrips.json() : [];
-              const rawStops = resStops.ok ? await resStops.json() : [];
+              const rawRoute = filterHiddenRecords(
+                resRoute.ok ? await resRoute.json() : [],
+                device,
+                isAdmin,
+                (pos) => pos.fixTime
+              );
+              const rawTrips = filterHiddenRecords(
+                resTrips.ok ? await resTrips.json() : [],
+                device,
+                isAdmin,
+                (trip) => trip.startTime,
+                (trip) => trip.endTime
+              );
+              const rawStops = filterHiddenRecords(
+                resStops.ok ? await resStops.json() : [],
+                device,
+                isAdmin,
+                (stop) => stop.startTime,
+                (stop) => stop.endTime
+              );
 
               return buildMasterVehicleStats(device.id, device.name, rawRoute, rawTrips, rawStops, currentLimit);
             } catch (err) {
@@ -634,9 +686,13 @@ export default function Reports({ devices, token }) {
         const resRoute = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
 
         if (resRoute.ok) {
-          const rawRoute = await resRoute.json();
-          const deviceName =
-            devices.find((d) => String(d.id) === String(reportConfig.deviceId))?.name || 'Desconocido';
+          const rawRoute = filterHiddenRecords(
+            await resRoute.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
+          const deviceName = selectedDevice?.name || 'Desconocido';
           const billingData = buildDailyMetricsFromRoute(rawRoute, reportConfig.deviceId, deviceName, currentLimit);
           setSummaryData(billingData);
         }
@@ -654,11 +710,21 @@ export default function Reports({ devices, token }) {
           );
 
           const promises = chunk.map(async (device) => {
-            const params = `deviceId=${device.id}&from=${fromISO}&to=${toISO}`;
+            const devRange = getEffectiveQueryRange(rawFromDate, rawToDate, device, isAdmin);
+            if (devRange.skipFetch) return [];
+
+            const devFromISO = encodeURIComponent(devRange.fromDate.toISOString());
+            const devToISO = encodeURIComponent(devRange.toDate.toISOString());
+            const params = `deviceId=${device.id}&from=${devFromISO}&to=${devToISO}`;
             try {
               const resRoute = await fetch(`${BASE_URL}/api/reports/route?${params}`, { headers });
               if (resRoute.ok) {
-                const rawRoute = await resRoute.json();
+                const rawRoute = filterHiddenRecords(
+                  await resRoute.json(),
+                  device,
+                  isAdmin,
+                  (pos) => pos.fixTime
+                );
                 return buildDailyMetricsFromRoute(rawRoute, device.id, device.name, currentLimit);
               }
             } catch (err) {
@@ -686,7 +752,13 @@ export default function Reports({ devices, token }) {
         const resTrips = await fetch(`${BASE_URL}/api/reports/trips?${baseParams}`, { headers });
 
         if (resTrips.ok) {
-          const rawTrips = await resTrips.json();
+          const rawTrips = filterHiddenRecords(
+            await resTrips.json(),
+            selectedDevice,
+            isAdmin,
+            (trip) => trip.startTime,
+            (trip) => trip.endTime
+          );
           const grouped = {};
 
           rawTrips.forEach((trip) => {
@@ -724,11 +796,22 @@ export default function Reports({ devices, token }) {
           );
 
           const promises = chunk.map(async (device) => {
-            const params = `deviceId=${device.id}&from=${fromISO}&to=${toISO}`;
+            const devRange = getEffectiveQueryRange(rawFromDate, rawToDate, device, isAdmin);
+            if (devRange.skipFetch) return [];
+
+            const devFromISO = encodeURIComponent(devRange.fromDate.toISOString());
+            const devToISO = encodeURIComponent(devRange.toDate.toISOString());
+            const params = `deviceId=${device.id}&from=${devFromISO}&to=${devToISO}`;
             try {
               const resTrips = await fetch(`${BASE_URL}/api/reports/trips?${params}`, { headers });
               if (resTrips.ok) {
-                const rawTrips = await resTrips.json();
+                const rawTrips = filterHiddenRecords(
+                  await resTrips.json(),
+                  device,
+                  isAdmin,
+                  (trip) => trip.startTime,
+                  (trip) => trip.endTime
+                );
                 const grouped = {};
 
                 rawTrips.forEach((trip) => {
@@ -779,7 +862,12 @@ export default function Reports({ devices, token }) {
       else if (reportType === 'route' || reportType === 'ecopetrol') {
         const res = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
         if (res.ok) {
-          const rawRoute = await res.json();
+          const rawRoute = filterHiddenRecords(
+            await res.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
           setRouteData(sanitizeRoute(rawRoute));
         }
       }
@@ -787,7 +875,13 @@ export default function Reports({ devices, token }) {
       else if (reportType === 'speed') {
         const res = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
         if (res.ok) {
-          const route = sanitizeRoute(await res.json());
+          const filteredRaw = filterHiddenRecords(
+            await res.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
+          const route = sanitizeRoute(filteredRaw);
           const overspeed = route.filter((pos) => (Number(pos.speed) || 0) * 1.852 > currentLimit);
           const events = overspeed.map((pos) => ({
             id: pos.id,
@@ -830,11 +924,23 @@ export default function Reports({ devices, token }) {
           );
 
           const promises = chunk.map((device) => {
-            const params = `deviceId=${device.id}&from=${fromISO}&to=${toISO}`;
+            const devRange = getEffectiveQueryRange(rawFromDate, rawToDate, device, isAdmin);
+            if (devRange.skipFetch) return Promise.resolve([]);
+
+            const devFromISO = encodeURIComponent(devRange.fromDate.toISOString());
+            const devToISO = encodeURIComponent(devRange.toDate.toISOString());
+            const params = `deviceId=${device.id}&from=${devFromISO}&to=${devToISO}`;
+
             return fetch(`${BASE_URL}/api/reports/route?${params}`, { headers })
               .then((res) => (res.ok ? res.json() : []))
               .then((rawRoute) => {
-                const route = sanitizeRoute(rawRoute);
+                const filteredRaw = filterHiddenRecords(
+                  rawRoute,
+                  device,
+                  isAdmin,
+                  (pos) => pos.fixTime
+                );
+                const route = sanitizeRoute(filteredRaw);
                 const overspeed = route.filter((pos) => (Number(pos.speed) || 0) * 1.852 > currentLimit);
                 return overspeed.map((pos) => ({
                   id: pos.id,
@@ -879,9 +985,13 @@ export default function Reports({ devices, token }) {
         const resRoute = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
 
         if (resRoute.ok) {
-          const rawRoute = await resRoute.json();
-          const deviceName =
-            devices.find((d) => String(d.id) === String(reportConfig.deviceId))?.name || 'Desconocido';
+          const rawRoute = filterHiddenRecords(
+            await resRoute.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
+          const deviceName = selectedDevice?.name || 'Desconocido';
           const dailyBehavior = buildDailyMetricsFromRoute(
             rawRoute,
             reportConfig.deviceId,
@@ -908,12 +1018,25 @@ export default function Reports({ devices, token }) {
             let overspeeds = 0;
             let harshAccels = 0;
             let harshBrakes = 0;
-            const params = `deviceId=${device.id}&from=${fromISO}&to=${toISO}`;
+
+            const devRange = getEffectiveQueryRange(rawFromDate, rawToDate, device, isAdmin);
+            if (devRange.skipFetch) {
+              return { name: device.name, distanceKm, overspeeds, harshAccels, harshBrakes };
+            }
+
+            const devFromISO = encodeURIComponent(devRange.fromDate.toISOString());
+            const devToISO = encodeURIComponent(devRange.toDate.toISOString());
+            const params = `deviceId=${device.id}&from=${devFromISO}&to=${devToISO}`;
 
             try {
               const resRoute = await fetch(`${BASE_URL}/api/reports/route?${params}`, { headers });
               if (resRoute.ok) {
-                const rawRoute = await resRoute.json();
+                const rawRoute = filterHiddenRecords(
+                  await resRoute.json(),
+                  device,
+                  isAdmin,
+                  (pos) => pos.fixTime
+                );
                 const dailyMetrics = buildDailyMetricsFromRoute(rawRoute, device.id, device.name, currentLimit);
                 dailyMetrics.forEach((d) => {
                   distanceKm += d.distanceKm;
@@ -944,7 +1067,12 @@ export default function Reports({ devices, token }) {
       else if (reportType === 'harsh') {
         const res = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
         if (res.ok) {
-          const rawRoute = await res.json();
+          const rawRoute = filterHiddenRecords(
+            await res.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
           const calculatedEvents = calculateHarshEvents(rawRoute);
           setEventsData(calculatedEvents);
 
@@ -968,7 +1096,13 @@ export default function Reports({ devices, token }) {
       else if (reportType === 'stops' || reportType === 'idle') {
         const res = await fetch(`${BASE_URL}/api/reports/stops?${baseParams}`, { headers });
         if (res.ok) {
-          let stops = await res.json();
+          let stops = filterHiddenRecords(
+            await res.json(),
+            selectedDevice,
+            isAdmin,
+            (stop) => stop.startTime,
+            (stop) => stop.endTime
+          );
           if (reportType === 'idle') stops = stops.filter((stop) => stop.engineHours && stop.engineHours > 0);
 
           setStopsData(stops);
@@ -998,9 +1132,13 @@ export default function Reports({ devices, token }) {
         const resRoute = await fetch(`${BASE_URL}/api/reports/route?${baseParams}`, { headers });
 
         if (resRoute.ok) {
-          const rawRoute = await resRoute.json();
-          const deviceName =
-            devices.find((d) => String(d.id) === String(reportConfig.deviceId))?.name || 'Vehículo';
+          const rawRoute = filterHiddenRecords(
+            await resRoute.json(),
+            selectedDevice,
+            isAdmin,
+            (pos) => pos.fixTime
+          );
+          const deviceName = selectedDevice?.name || 'Vehículo';
           const analyzedData = calculateDrivingHours(rawRoute, deviceName);
           setSummaryData(analyzedData);
         }
@@ -1018,11 +1156,21 @@ export default function Reports({ devices, token }) {
           );
 
           const promises = chunk.map(async (device) => {
-            const params = `deviceId=${device.id}&from=${fromISO}&to=${toISO}`;
+            const devRange = getEffectiveQueryRange(rawFromDate, rawToDate, device, isAdmin);
+            if (devRange.skipFetch) return [];
+
+            const devFromISO = encodeURIComponent(devRange.fromDate.toISOString());
+            const devToISO = encodeURIComponent(devRange.toDate.toISOString());
+            const params = `deviceId=${device.id}&from=${devFromISO}&to=${devToISO}`;
             try {
               const resRoute = await fetch(`${BASE_URL}/api/reports/route?${params}`, { headers });
               if (resRoute.ok) {
-                const rawRoute = await resRoute.json();
+                const rawRoute = filterHiddenRecords(
+                  await resRoute.json(),
+                  device,
+                  isAdmin,
+                  (pos) => pos.fixTime
+                );
                 return calculateDrivingHours(rawRoute, device.name);
               }
             } catch (err) {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { getEffectiveQueryRange, filterHiddenRecords } from '../utils/historyFilter';
 
 // CONSTANTES FÍSICAS UNIFICADAS (Idénticas a Reports.jsx)
 const MAX_REAL_SPEED_KMH = 160;
@@ -133,7 +134,7 @@ function ChangeView({ center }) {
   return null;
 }
 
-export default function Alerts({ devices, token }) {
+export default function Alerts({ devices, token, currentUser }) {
   const [reportConfig, setReportConfig] = useState({
     deviceId: '',
     from: '',
@@ -223,19 +224,40 @@ export default function Alerts({ devices, token }) {
     setRouteCoords([]);
 
     try {
-      const fromDate = new Date(reportConfig.from);
-      const toDate = new Date(reportConfig.to);
+      const isAdmin = Boolean(currentUser?.administrator);
+      const selectedDevice = devices.find((d) => String(d.id) === String(reportConfig.deviceId));
+
+      const rawFromDate = new Date(reportConfig.from);
+      const rawToDate = new Date(reportConfig.to);
       if (reportConfig.to && reportConfig.to.endsWith('23:59')) {
-        toDate.setSeconds(59, 999);
+        rawToDate.setSeconds(59, 999);
       }
 
-      const fromIso = encodeURIComponent(fromDate.toISOString());
-      const toIso = encodeURIComponent(toDate.toISOString());
+      // 🔒 Filtro de historial oculto antes de consultar Traccar
+      const effective = getEffectiveQueryRange(rawFromDate, rawToDate, selectedDevice, isAdmin);
+      if (effective.skipFetch) {
+        if (reportConfig.alertType === 'daily_mileage') {
+          alert('No se encontraron recorridos en el rango seleccionado.');
+        } else {
+          alert('No se encontraron alertas de este tipo en el rango seleccionado.');
+        }
+        setIsFetching(false);
+        return;
+      }
+
+      const fromIso = encodeURIComponent(effective.fromDate.toISOString());
+      const toIso = encodeURIComponent(effective.toDate.toISOString());
       const headers = { Authorization: `Basic ${token}`, Accept: 'application/json' };
 
       const urlRoute = `${BASE_URL}/api/reports/route?deviceId=${reportConfig.deviceId}&from=${fromIso}&to=${toIso}`;
       const resRoute = await fetch(urlRoute, { headers });
-      const rawRoute = resRoute.ok ? await resRoute.json() : [];
+      const fetchedRoute = resRoute.ok ? await resRoute.json() : [];
+      const rawRoute = filterHiddenRecords(
+        fetchedRoute,
+        selectedDevice,
+        isAdmin,
+        (pos) => pos.fixTime
+      );
       const cleanRoute = sanitizeRoute(rawRoute);
 
       let foundAlerts = [];
@@ -350,9 +372,15 @@ export default function Alerts({ devices, token }) {
       else {
         const urlEvents = `${BASE_URL}/api/reports/events?deviceId=${reportConfig.deviceId}&from=${fromIso}&to=${toIso}`;
         const resEvents = await fetch(urlEvents, { headers });
-        const eventsData = resEvents.ok ? await resEvents.json() : [];
+        const fetchedEvents = resEvents.ok ? await resEvents.json() : [];
+        const eventsData = filterHiddenRecords(
+          fetchedEvents,
+          selectedDevice,
+          isAdmin,
+          (ev) => ev.eventTime || ev.serverTime || ev.fixTime
+        );
 
-        // Mantiene mapa con rawRoute para no perder referencias de positionId
+        // Mantiene mapa con rawRoute ya filtrado para no perder referencias de positionId
         const posMap = {};
         rawRoute.forEach((p) => {
           posMap[p.id] = p;
